@@ -37,7 +37,6 @@ void anneal(uint8_t *current, uint8_t *target, int w, int h,
         int x1 = rand() % w;
         int y1 = rand() % h;
 
-        // Pick a random neighbor
         int neighbors[4][2];
         int ncount = 0;
         if (x1 > 0) { neighbors[ncount][0] = x1-1; neighbors[ncount][1] = y1; ncount++; }
@@ -49,7 +48,6 @@ void anneal(uint8_t *current, uint8_t *target, int w, int h,
         int x2 = neighbors[idx][0];
         int y2 = neighbors[idx][1];
 
-        // Compute energy before swap
         int energy_before = 0;
         for (int c = 0; c < 3; c++) {
             int idx1 = (y1*w + x1)*3 + c;
@@ -58,10 +56,8 @@ void anneal(uint8_t *current, uint8_t *target, int w, int h,
             energy_before += abs((int)current[idx2] - (int)target[idx2]);
         }
 
-        // Swap
         swap_pixels(current, x1, y1, x2, y2, w);
 
-        // Compute energy after swap
         int energy_after = 0;
         for (int c = 0; c < 3; c++) {
             int idx1 = (y1*w + x1)*3 + c;
@@ -71,15 +67,59 @@ void anneal(uint8_t *current, uint8_t *target, int w, int h,
         }
 
         int delta = energy_after - energy_before;
-
-        // Accept or revert
         if (delta > 0 && ((double)rand()/RAND_MAX) >= exp(-delta/T)) {
             swap_pixels(current, x1, y1, x2, y2, w); // revert
         }
 
-        // Linear cooling
         T = T_final + (T_init - T_final)*(1.0 - (double)i/max_iter);
     }
+}
+
+// ----------------------------
+// Deterministic L1 Matching
+// ----------------------------
+typedef struct {
+    uint8_t r,g,b;
+    int idx;
+} Pixel;
+
+int cmp_pixel(const void *a, const void *b) {
+    Pixel *pa = (Pixel*)a;
+    Pixel *pb = (Pixel*)b;
+    int sum_a = pa->r + pa->g + pa->b;
+    int sum_b = pb->r + pb->g + pb->b;
+    return sum_a - sum_b;
+}
+
+void l1_match(uint8_t *start, uint8_t *target, uint8_t *output, int w, int h) {
+    int n = w*h;
+    Pixel *start_pix = malloc(n*sizeof(Pixel));
+    Pixel *target_pix = malloc(n*sizeof(Pixel));
+
+    for(int i=0;i<n;i++){
+        start_pix[i].r = start[i*3+0];
+        start_pix[i].g = start[i*3+1];
+        start_pix[i].b = start[i*3+2];
+        start_pix[i].idx = i;
+
+        target_pix[i].r = target[i*3+0];
+        target_pix[i].g = target[i*3+1];
+        target_pix[i].b = target[i*3+2];
+        target_pix[i].idx = i;
+    }
+
+    qsort(start_pix, n, sizeof(Pixel), cmp_pixel);
+    qsort(target_pix, n, sizeof(Pixel), cmp_pixel);
+
+    for(int i=0;i<n;i++){
+        int out_idx = target_pix[i].idx;
+        output[out_idx*3+0] = start_pix[i].r;
+        output[out_idx*3+1] = start_pix[i].g;
+        output[out_idx*3+2] = start_pix[i].b;
+    }
+
+    free(start_pix);
+    free(target_pix);
 }
 
 // ----------------------------
@@ -96,11 +136,25 @@ int main() {
     for (int i = 0; i < w*h*3; i++) start[i] = rand() % 256;
     stbi_write_png("start.png", w, h, 3, start, w*3);
 
-    anneal(start, target, w, h, 200.0, 0.1, 40000000);
-
+    // Simulated annealing with timing
+    clock_t t1 = clock();
+    anneal(start, target, w, h, 200.0, 0.1, 100000000);
+    clock_t t2 = clock();
     stbi_write_png("output.png", w, h, 3, start, w*3);
+    double anneal_time = (double)(t2 - t1)/CLOCKS_PER_SEC;
+    printf("Simulated annealing took %.2f seconds.\n", anneal_time);
+
+    // Deterministic L1 matching with timing
+    uint8_t *deterministic = malloc(w*h*3);
+    clock_t t3 = clock();
+    l1_match(start, target, deterministic, w, h);
+    clock_t t4 = clock();
+    stbi_write_png("output_deterministic.png", w, h, 3, deterministic, w*3);
+    double l1_time = (double)(t4 - t3)/CLOCKS_PER_SEC;
+    printf("Deterministic L1 matching took %.2f seconds.\n", l1_time);
 
     free(target);
     free(start);
+    free(deterministic);
     return 0;
 }
